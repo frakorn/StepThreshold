@@ -1,66 +1,86 @@
 # StepThreshold — My Steps
 
-Contapassi Android minimale, costruito con **Capacitor 8** e un plugin nativo Java che legge direttamente il sensore hardware `TYPE_STEP_COUNTER` del telefono.
+A minimal Android step counter built with **Capacitor 8** and a native Java plugin that reads the phone's hardware `TYPE_STEP_COUNTER` sensor directly.
 
-Nessun account, nessun cloud, nessuna pubblicità: i dati restano sul dispositivo.
+No account, no cloud, no ads: all data stays on the device.
 
-## Funzionalità
+## Why this app exists
 
-- **Conteggio passi dal sensore hardware**: usa il contapassi integrato nel telefono (basso consumo, conta anche ad app chiusa).
-- **Avvia / Pausa / Riprendi**: il conteggio si può sospendere e riprendere senza perdere i passi accumulati.
-- **Reset personalizzabile**: bottom-sheet con "Reset a 0" oppure impostazione di un valore iniziale a scelta.
-- **Reset automatico a mezzanotte** (ora locale), con controlli multipli (timer, check periodico, ritorno in primo piano) perché i timer possono essere sospesi in background.
-- **Gestione riavvio del telefono**: il sensore riparte da zero dopo un reboot, l'app ricalcola la baseline senza produrre valori negativi.
-- **Pannello diagnostico**: stato del permesso, presenza del sensore, listener attivo, ultimo valore letto e tempo dall'ultimo evento.
-- **Persistenza locale** tramite `localStorage`.
+Every step counter out there (Google Fit, Samsung Health, the OEM health apps…) counts **everything, all the time**. You can't pause it, you can't reset it, you can't correct it.
 
-## Come funziona
+That's a problem when you only care about *some* steps:
 
-Il sensore `TYPE_STEP_COUNTER` restituisce il **totale dei passi dall'ultimo avvio del telefono**. L'app non conta i singoli eventi, ma calcola i delta:
+- **Tracking a specific session**: a run, a walk, a hike, a workout, and nothing else.
+- **Tracking a particular kind of activity**: e.g. only running steps, not the steps you take around the house.
+- **Removing fake steps**: car rides on bumpy roads, cycling, bus/train vibrations, shaking the phone… all of which inflate the count.
+
+My Steps gives you control over the counter:
+
+- **Reset to 0** to start tracking a specific session from scratch.
+- **Pause / Resume** to stop counting while you're in the car (or doing anything you don't want counted), then pick up where you left off.
+- **Restore to a custom value**: if fake steps slipped in (e.g. you forgot to pause during a car ride), set the counter back to the correct number.
+
+## Features
+
+- **Hardware step sensor**: uses the phone's built-in step counter (low power, keeps counting even when the app is closed).
+- **Start / Pause / Resume**: suspend counting at any time without losing accumulated steps.
+- **Reset bottom sheet**: "Reset to 0" or set any custom starting value (restore).
+- **Automatic midnight reset** (local time), with multiple triggers (timer, periodic check, return to foreground), since timers can be suspended in the background.
+- **Reboot handling**: the sensor restarts from zero after a phone reboot; the app recomputes its baseline instead of producing negative values.
+- **Self-healing sensor listener**: the listener is re-registered every time the app comes back to the foreground, and a watchdog re-syncs the value or re-registers the sensor if the system silently drops it (seen on aggressive battery savers such as ColorOS/realme).
+- **Diagnostics line**: permission state, sensor presence, active listener, last sensor value, current baseline, time since the last event, app version.
+- **Local persistence** via `localStorage`.
+
+## How it works
+
+`TYPE_STEP_COUNTER` reports the **total number of steps since the phone was last booted**. The app doesn't count individual events: it computes deltas:
 
 ```
-passi = accumulato + (totale_sensore_attuale - baseline)
+steps = accumulated + (current_sensor_total - baseline)
 ```
 
-- `baseline` è il totale del sensore al momento in cui è partito il segmento di conteggio corrente.
-- `accumulato` contiene i passi dei segmenti già chiusi (pause).
+- `baseline` is the sensor total at the moment the current counting segment started.
+- `accumulated` holds the steps of segments already closed (pauses).
+- Reset / restore sets `accumulated` to the chosen value and moves `baseline` to the current sensor total.
 
-Così i passi fatti con l'app chiusa vengono comunque conteggiati alla riapertura, finché il telefono non viene riavviato.
+This way, steps taken while the app is closed are still counted when it is reopened, as long as the phone isn't rebooted.
 
-## Struttura del progetto
+## Project structure
 
 ```
 .
 ├── www/
-│   ├── index.html          # UI + logica JS (single page)
-│   └── capacitor.js        # runtime Capacitor per il bridge JS ↔ nativo
+│   ├── index.html          # UI + JS logic (single page)
+│   └── capacitor.js        # Capacitor runtime for the JS ↔ native bridge
 ├── android/
 │   └── app/src/main/
-│       ├── AndroidManifest.xml                         # permesso ACTIVITY_RECOGNITION
+│       ├── AndroidManifest.xml                         # ACTIVITY_RECOGNITION permission
 │       └── java/com/personale/mysteps/
-│           ├── MainActivity.java                       # registra il plugin
-│           └── StepCounterPlugin.java                  # plugin nativo sul sensore
+│           ├── MainActivity.java                       # registers the plugin
+│           └── StepCounterPlugin.java                  # native sensor plugin
 ├── resources/
-│   └── make-icon.py        # generatore icona launcher (Pillow)
+│   └── make-icon.py        # launcher icon generator (Pillow)
 ├── capacitor.config.json
 └── package.json
 ```
 
-### API del plugin `StepCounter`
+### `StepCounter` plugin API
 
-| Metodo / evento | Descrizione |
+| Method / event | Description |
 |---|---|
-| `start()` | Richiede il permesso `ACTIVITY_RECOGNITION` e registra il listener sul sensore |
-| `getTotal()` | Restituisce l'ultimo totale letto dal sensore (`{ value }`) |
-| `status()` | Diagnostica: permesso, sensore presente, listener registrato, ultimo valore |
-| evento `steps` | Emesso a ogni aggiornamento del sensore (`{ value }`) |
+| `start()` | Requests the `ACTIVITY_RECOGNITION` permission and registers the sensor listener |
+| `getTotal()` | Returns the latest sensor total (`{ value }`), waiting up to 5 s for a first reading |
+| `restart()` | Re-registers the sensor listener and flushes batched events |
+| `status()` | Diagnostics: permission, sensor present, listener registered, last value |
+| `stop()` | Unregisters the listener |
+| `steps` event | Emitted on every sensor update (`{ value }`) |
 
-## Requisiti
+## Requirements
 
 - Node.js 18+
-- JDK 21 (es. Eclipse Temurin)
-- Android SDK con platform 36 e build-tools (minSdk 24, targetSdk 36)
-- Un telefono Android con sensore contapassi
+- JDK 21 (e.g. Eclipse Temurin)
+- Android SDK with platform 36 and build-tools (minSdk 24, targetSdk 36)
+- An Android phone with a hardware step counter
 
 ## Build
 
@@ -71,38 +91,38 @@ cd android
 ./gradlew assembleDebug        # Windows: gradlew.bat assembleDebug
 ```
 
-L'APK viene generato in `android/app/build/outputs/apk/debug/app-debug.apk`.
+The APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-> Se Gradle non trova l'SDK, crea `android/local.properties` con:
+> If Gradle can't find the SDK, create `android/local.properties` with:
 > ```
-> sdk.dir=C:\\Users\\<utente>\\AppData\\Local\\Android\\Sdk
+> sdk.dir=C:\\Users\\<user>\\AppData\\Local\\Android\\Sdk
 > ```
 
-### Installazione sul telefono
+### Install on the phone
 
 ```bash
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Oppure copia l'APK sul telefono e installalo abilitando "Installa da origini sconosciute". Al primo avvio concedi il permesso **Attività fisica**.
+Or copy the APK to the phone and install it with "Install unknown apps" enabled. On first launch, grant the **Physical activity** permission.
 
-## Icona
+## Icon
 
-L'icona del launcher (sneaker bianca su gradiente viola → teal) si rigenera con:
+The launcher icon (white sneaker on a violet → teal gradient) can be regenerated with:
 
 ```bash
 pip install pillow
 python resources/make-icon.py apply A android/app/src/main/res
 ```
 
-## Limitazioni note
+## Known limitations
 
-- Il conteggio con app chiusa dipende dal sensore hardware: dopo un **riavvio del telefono** i passi fatti prima del reboot e non ancora letti dall'app vanno persi.
-- Il reset di mezzanotte avviene alla prima occasione utile in cui l'app è attiva o torna in primo piano.
-- Alcuni produttori (risparmio energetico aggressivo) possono ritardare gli eventi del sensore.
+- Counting while the app is closed relies on the hardware sensor: after a **phone reboot**, steps taken before the reboot that the app hasn't read yet are lost.
+- The midnight reset happens at the first chance the app is active or returns to the foreground.
+- Aggressive battery savers may kill the app overnight. Steps are still recovered from the sensor total on reopening, but for the most reliable behavior exclude the app from battery optimization (*Settings → Apps → My Steps → Battery → Allow background activity*).
 
 ## Stack
 
 - [Capacitor](https://capacitorjs.com/) 8
-- Java (plugin nativo Android)
-- HTML / CSS / JavaScript vanilla
+- Java (native Android plugin)
+- Vanilla HTML / CSS / JavaScript

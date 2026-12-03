@@ -150,21 +150,36 @@
 
     let lastEvt = null;
     function onSteps(e) {
-      total = e.value; lastEvt = Date.now();
+      // day check BEFORE taking the new value: a midnight reset uses the last known total as
+      // baseline, so steps walked after midnight (delivered in this event) count for the new day
       checkDay();
+      total = e.value; lastEvt = Date.now();
       // first event after arming was triggered by >=1 step -> count it
       if (st.mode === 'running' && st.base === null) { st.base = Math.max(0, total - 1); save(); }
       render(); diag();
     }
 
+    // back in foreground: read the latest sensor total instead of waiting for the next step
+    async function refreshTotal() {
+      try { const r = await StepCounter.getTotal(); if (r && r.value != null) onSteps({ value: r.value }); }
+      catch (e) { /* no reading yet: the next step event will update */ }
+    }
+
     async function diag() {
       try {
         const s = await StepCounter.status();
+        // watchdog 1: native has a newer value than JS (event lost on the bridge) -> sync
+        if (s.value != null && s.value !== total) { onSteps({ value: s.value }); return; }
+        // watchdog 2: listener dropped by the system -> re-register
+        if (s.permission === 'granted' && s.sensor && !s.registered && !document.hidden) {
+          try { await StepCounter.restart(); } catch (e) {}
+        }
         const ago = lastEvt ? Math.round((Date.now() - lastEvt) / 1000) + 's fa' : 'mai';
         $('diag').textContent =
           'permesso: ' + s.permission + ' · sensore: ' + (s.sensor ? 'sì' : 'NO') +
           ' · ascolto: ' + (s.registered ? 'sì' : 'NO') +
-          ' · valore: ' + (s.value ?? '—') + ' · ultimo evento: ' + ago;
+          ' · valore: ' + (s.value ?? '—') + ' · base: ' + (st.base ?? '—') +
+          ' · ultimo evento: ' + ago + ' · v1.2';
       } catch (e) { $('diag').textContent = 'diag errore: ' + (e.message || e); }
     }
 
@@ -172,7 +187,11 @@
       load(); checkDay(); render();
       scheduleMidnight();
       setInterval(checkDay, 30000); // i timer possono essere sospesi in background
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        checkDay();
+        StepCounter.restart().catch(() => {}).then(refreshTotal);
+      });
       try {
         await StepCounter.addListener('steps', onSteps);
         await StepCounter.start();

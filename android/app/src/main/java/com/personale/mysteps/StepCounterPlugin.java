@@ -72,7 +72,7 @@ public class StepCounterPlugin extends Plugin implements SensorEventListener {
     /** Resolves with the latest sensor total, waiting up to 5s for the first reading. */
     @PluginMethod
     public void getTotal(final PluginCall call) {
-        if (lastValue != null && registered) {
+        if (lastValue != null) {
             JSObject ret = new JSObject();
             ret.put("value", lastValue);
             call.resolve(ret);
@@ -100,6 +100,16 @@ public class StepCounterPlugin extends Plugin implements SensorEventListener {
         call.resolve(ret);
     }
 
+    /** Re-registers the sensor listener (self-heal when events stop arriving). */
+    @PluginMethod
+    public void restart(PluginCall call) {
+        if (!wantListening) { call.reject("Contapassi non avviato."); return; }
+        unregister();
+        register();
+        if (registered) sensorManager.flush(this);
+        call.resolve();
+    }
+
     @PluginMethod
     public void stop(PluginCall call) {
         wantListening = false;
@@ -116,17 +126,22 @@ public class StepCounterPlugin extends Plugin implements SensorEventListener {
         if (!registered) return;
         sensorManager.unregisterListener(this);
         registered = false;
-        lastValue = null; // stale once we stop listening
     }
 
-    @Override
-    protected void handleOnPause() {
-        unregister();
-    }
-
+    /**
+     * Keep listening while paused: on many devices TYPE_STEP_COUNTER emits only when a step
+     * happens (no event on registration), so unregistering on pause left the app with a stale
+     * total after every resume until the user walked with the app on screen.
+     * The step counter is a low-power hardware sensor; batched events arrive when the CPU wakes.
+     */
     @Override
     protected void handleOnResume() {
-        if (wantListening) register();
+        if (!wantListening) return;
+        // force a fresh registration: after a long night in background some OEMs (ColorOS/realme)
+        // leave the old listener connected but silent, so the app never got new values
+        unregister();
+        register();
+        if (registered) sensorManager.flush(this); // deliver batched events right away
     }
 
     @Override
