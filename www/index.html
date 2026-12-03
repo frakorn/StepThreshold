@@ -17,7 +17,10 @@
     #steps { font-size:clamp(72px, 28vw, 140px); font-weight:700; font-variant-numeric: tabular-nums; line-height:1; }
     .unit { color:var(--muted); font-size:18px; }
     .msg { min-height:20px; color:var(--danger); font-size:14px; text-align:center; padding:0 12px; }
-    .diag { color:var(--muted); font-size:11px; text-align:center; padding:0 12px; opacity:.8; }
+    .diag { display:none; color:var(--muted); font-size:11px; text-align:center; padding:0 12px; opacity:.8; }
+    .diag.show { display:block; }
+    #steps { transition: color .3s; -webkit-user-select:none; user-select:none; }
+    #steps.counting { color: var(--accent); }
     .actions { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
     button { border:0; border-radius:16px; padding:22px 12px; font-size:20px; font-weight:600; color:#0f1115; background:var(--accent); }
     button:active { transform:scale(.98); }
@@ -83,8 +86,34 @@
       return st.acc;
     }
 
+    // --- count-up: new steps roll quickly through every number (1, 2, 3 ... 10) ---
+    let shown = null, anim = null;
+    const paint = (n) => { $('steps').textContent = n.toLocaleString('it-IT'); };
+    function animateTo(target) {
+      if (shown === null || target <= shown) { // first paint, reset or restore: jump directly
+        if (anim) cancelAnimationFrame(anim.raf);
+        anim = null; shown = target; paint(target); $('steps').classList.remove('counting');
+        return;
+      }
+      if (anim && anim.to === target) return;
+      const from = shown, delta = target - from;
+      const dur = Math.min(1500, Math.max(300, delta * 60)); // small jumps: ~60ms per step; big ones capped
+      if (anim) cancelAnimationFrame(anim.raf);
+      const t0 = performance.now();
+      $('steps').classList.add('counting');
+      const tick = (now) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3); // ease-out: fast start, gentle landing
+        const n = from + Math.round(delta * eased);
+        if (n !== shown) { shown = n; paint(n); }
+        if (p < 1) { anim.raf = requestAnimationFrame(tick); }
+        else { anim = null; $('steps').classList.remove('counting'); }
+      };
+      anim = { to: target, raf: requestAnimationFrame(tick) };
+    }
+
     function render() {
-      $('steps').textContent = Math.round(current()).toLocaleString('it-IT');
+      animateTo(Math.round(current()));
       const running = st.mode === 'running';
       $('status').className = 'status' + (running ? '' : ' paused');
       $('status').innerHTML = running ? '<b>● in conteggio</b>' : '<b>❚❚ in pausa</b>';
@@ -179,7 +208,7 @@
           'permesso: ' + s.permission + ' · sensore: ' + (s.sensor ? 'sì' : 'NO') +
           ' · ascolto: ' + (s.registered ? 'sì' : 'NO') +
           ' · valore: ' + (s.value ?? '—') + ' · base: ' + (st.base ?? '—') +
-          ' · ultimo evento: ' + ago + ' · v1.2';
+          ' · ultimo evento: ' + ago + ' · v1.3';
       } catch (e) { $('diag').textContent = 'diag errore: ' + (e.message || e); }
     }
 
@@ -197,6 +226,10 @@
         await StepCounter.start();
       } catch (e) { showMsg(e.message || String(e)); }
       diag(); setInterval(diag, 2000);
+      // hidden diagnostics: long-press the step number to show/hide them
+      let lp = null;
+      $('steps').addEventListener('touchstart', () => { lp = setTimeout(() => $('diag').classList.toggle('show'), 800); }, { passive: true });
+      ['touchend', 'touchmove', 'touchcancel'].forEach((ev) => $('steps').addEventListener(ev, () => clearTimeout(lp), { passive: true }));
     }
     init();
   </script>

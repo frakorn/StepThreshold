@@ -28,7 +28,8 @@ My Steps gives you control over the counter:
 - **Automatic midnight reset** (local time), with multiple triggers (timer, periodic check, return to foreground), since timers can be suspended in the background.
 - **Reboot handling**: the sensor restarts from zero after a phone reboot; the app recomputes its baseline instead of producing negative values.
 - **Self-healing sensor listener**: the listener is re-registered every time the app comes back to the foreground, and a watchdog re-syncs the value or re-registers the sensor if the system silently drops it (seen on aggressive battery savers such as ColorOS/realme).
-- **Diagnostics line**: permission state, sensor presence, active listener, last sensor value, current baseline, time since the last event, app version.
+- **Count-up animation**: new steps roll quickly through every number (1, 2, 3 … 10) instead of jumping.
+- **Hidden diagnostics**: long-press the step number to show permission state, sensor presence, active listener, last sensor value, current baseline, time since the last event and app version.
 - **Local persistence** via `localStorage`.
 
 ## How it works
