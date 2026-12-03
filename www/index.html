@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="color-scheme" content="dark" />
+  <title>My Steps</title>
+  <style>
+    :root { --bg:#0f1115; --card:#1a1d24; --fg:#f2f4f8; --muted:#8b93a3; --accent:#3ddc97; --warn:#ffb454; --danger:#ff6b6b; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family: system-ui, sans-serif; }
+    body { display:flex; flex-direction:column; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+    .status { text-align:center; color:var(--muted); font-size:14px; letter-spacing:.08em; text-transform:uppercase; }
+    .status b { color:var(--accent); }
+    .status.paused b { color:var(--warn); }
+    .main { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; }
+    #steps { font-size:clamp(72px, 28vw, 140px); font-weight:700; font-variant-numeric: tabular-nums; line-height:1; }
+    .unit { color:var(--muted); font-size:18px; }
+    .msg { min-height:20px; color:var(--danger); font-size:14px; text-align:center; padding:0 12px; }
+    .diag { color:var(--muted); font-size:11px; text-align:center; padding:0 12px; opacity:.8; }
+    .actions { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
+    button { border:0; border-radius:16px; padding:22px 12px; font-size:20px; font-weight:600; color:#0f1115; background:var(--accent); }
+    button:active { transform:scale(.98); }
+    button.pause { background:var(--warn); }
+    button.reset { background:var(--card); color:var(--fg); }
+    .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; justify-content:center; z-index:10; }
+    .sheet-bg.open { display:flex; }
+    .sheet { width:100%; max-width:480px; background:var(--card); border-radius:20px 20px 0 0; padding:20px 20px max(20px, env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; }
+    .sheet h2 { margin:0 0 4px; font-size:16px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; text-align:center; }
+    .sheet .row { display:grid; grid-template-columns:1fr auto; gap:12px; }
+    .sheet input { min-width:0; border:1px solid #2c313b; border-radius:16px; background:var(--bg); color:var(--fg); font-size:20px; padding:0 16px; font-variant-numeric:tabular-nums; }
+    .sheet input:focus { outline:2px solid var(--accent); border-color:transparent; }
+    .sheet button { font-size:18px; padding:18px 16px; }
+    .sheet button.zero { background:var(--danger); }
+    .sheet button.cancel { background:transparent; color:var(--muted); padding:12px; }
+  </style>
+</head>
+<body>
+  <div class="status" id="status"></div>
+  <div class="main">
+    <div id="steps">0</div>
+    <div class="unit">passi</div>
+    <div class="msg" id="msg"></div>
+    <div class="diag" id="diag"></div>
+  </div>
+  <div class="actions">
+    <button id="toggle">Avvia</button>
+    <button id="reset" class="reset">Reset</button>
+  </div>
+
+  <div class="sheet-bg" id="resetSheet">
+    <div class="sheet" role="dialog" aria-label="Reset contatore">
+      <h2>Reset contatore</h2>
+      <button id="resetZero" class="zero">Reset a 0</button>
+      <form class="row" id="resetForm">
+        <input id="resetValue" type="number" inputmode="numeric" min="0" step="1" placeholder="Imposta a…" />
+        <button type="submit">Imposta</button>
+      </form>
+      <button id="resetCancel" class="cancel">Annulla</button>
+    </div>
+  </div>
+
+  <script src="capacitor.js"></script>
+  <script>
+    window.addEventListener('error', (e) => { const m = document.getElementById('msg'); if (m) m.textContent = 'JS: ' + e.message; });
+    window.addEventListener('unhandledrejection', (e) => { const m = document.getElementById('msg'); if (m) m.textContent = 'JS: ' + (e.reason && e.reason.message || e.reason); });
+    const StepCounter = window.Capacitor.registerPlugin('StepCounter');
+    const KEY = 'mysteps.v1';
+    // state: mode 'running'|'paused'; base = sensor total when current run segment started; acc = steps of closed segments
+    let st = { mode: 'paused', base: 0, acc: 0 };
+    let total = null; // latest sensor total (steps since boot)
+
+    const $ = (id) => document.getElementById(id);
+    const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+    const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) st = s; } catch (e) {} };
+    const showMsg = (t) => { $('msg').textContent = t || ''; };
+
+    // device reboot resets sensor counter below our baseline -> restart baseline from 0
+    function normalize() { if (total !== null && st.base !== null && total < st.base) st.base = 0; }
+
+    function current() {
+      if (st.mode === 'running' && total !== null && st.base !== null) { normalize(); return st.acc + Math.max(0, total - st.base); }
+      return st.acc;
+    }
+
+    function render() {
+      $('steps').textContent = Math.round(current()).toLocaleString('it-IT');
+      const running = st.mode === 'running';
+      $('status').className = 'status' + (running ? '' : ' paused');
+      $('status').innerHTML = running ? '<b>● in conteggio</b>' : '<b>❚❚ in pausa</b>';
+      const t = $('toggle');
+      t.textContent = running ? 'Pausa' : (st.acc > 0 ? 'Riprendi' : 'Avvia');
+      t.className = running ? 'pause' : '';
+    }
+
+    async function ensureTotal() {
+      const r = await StepCounter.getTotal();
+      total = r.value;
+      return total;
+    }
+
+    // Never block on the sensor: it may emit its first value only after a real step.
+    // base === null means "waiting for first sensor event" (set in onSteps).
+    $('toggle').onclick = () => {
+      if (st.mode === 'running') {
+        if (st.base !== null && total !== null) { normalize(); st.acc += Math.max(0, total - st.base); }
+        st.mode = 'paused';
+      } else {
+        st.base = total; // null -> resolved on first sensor event
+        st.mode = 'running';
+      }
+      save(); render(); diag();
+    };
+
+    function resetCounter(value = 0) {
+      st.acc = value; st.base = total; // keeps current mode (running keeps counting from value)
+    }
+
+    // --- popover reset: "Reset a 0" oppure valore personalizzato ---
+    const sheet = $('resetSheet');
+    const openSheet = () => { $('resetValue').value = ''; sheet.classList.add('open'); };
+    const closeSheet = () => { $('resetValue').blur(); sheet.classList.remove('open'); };
+    const applyReset = (v) => { resetCounter(v); save(); render(); closeSheet(); };
+
+    $('reset').onclick = openSheet;
+    $('resetCancel').onclick = closeSheet;
+    sheet.onclick = (e) => { if (e.target === sheet) closeSheet(); };
+    $('resetZero').onclick = () => applyReset(0);
+    $('resetForm').onsubmit = (e) => {
+      e.preventDefault();
+      const n = Number($('resetValue').value);
+      if ($('resetValue').value === '' || !Number.isInteger(n) || n < 0) { $('resetValue').focus(); return; }
+      applyReset(n);
+    };
+
+    // --- reset automatico a mezzanotte (ora locale) ---
+    const today = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+    function checkDay() {
+      const t = today();
+      if (st.day === t) return;
+      if (st.day) resetCounter(); // primo avvio dopo l'aggiornamento: registra solo il giorno, niente reset
+      st.day = t;
+      save(); render();
+    }
+    function scheduleMidnight() {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+      setTimeout(() => { checkDay(); scheduleMidnight(); }, next - now);
+    }
+
+    let lastEvt = null;
+    function onSteps(e) {
+      total = e.value; lastEvt = Date.now();
+      checkDay();
+      // first event after arming was triggered by >=1 step -> count it
+      if (st.mode === 'running' && st.base === null) { st.base = Math.max(0, total - 1); save(); }
+      render(); diag();
+    }
+
+    async function diag() {
+      try {
+        const s = await StepCounter.status();
+        const ago = lastEvt ? Math.round((Date.now() - lastEvt) / 1000) + 's fa' : 'mai';
+        $('diag').textContent =
+          'permesso: ' + s.permission + ' · sensore: ' + (s.sensor ? 'sì' : 'NO') +
+          ' · ascolto: ' + (s.registered ? 'sì' : 'NO') +
+          ' · valore: ' + (s.value ?? '—') + ' · ultimo evento: ' + ago;
+      } catch (e) { $('diag').textContent = 'diag errore: ' + (e.message || e); }
+    }
+
+    async function init() {
+      load(); checkDay(); render();
+      scheduleMidnight();
+      setInterval(checkDay, 30000); // i timer possono essere sospesi in background
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+      try {
+        await StepCounter.addListener('steps', onSteps);
+        await StepCounter.start();
+      } catch (e) { showMsg(e.message || String(e)); }
+      diag(); setInterval(diag, 2000);
+    }
+    init();
+  </script>
+</body>
+</html>
